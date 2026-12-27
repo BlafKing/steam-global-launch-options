@@ -35,15 +35,16 @@ Configure the plugin directly in Steam through the Millennium settings interface
 ### Settings
 
 - **Global Launch Options**: Launch options to apply to all games (e.g., `MANGOHUD=1 %command%`)
-  - Use `%command%` as a placeholder for the game executable
-  - You can add environment variables, wrappers, or game arguments
-  
+    - Use `%command%` as a placeholder for the game executable
+    - You can add environment variables, wrappers, or game arguments
+
 - **Excluded Game IDs**: Comma-separated Steam App IDs to exclude from global options (e.g., `730,440,570`)
-  - Find App IDs on [SteamDB](https://steamdb.info/)
+    - Find App IDs on [SteamDB](https://steamdb.info/)
 
 ### Example Configuration
 
 **Enable MangoHUD for all games:**
+
 ```
 MANGOHUD=1 %command%
 ```
@@ -51,6 +52,7 @@ MANGOHUD=1 %command%
 ## 🔧 How It Works
 
 The plugin hooks into Steam's game launch process and:
+
 1. Detects when any game is launched (from Steam UI, desktop shortcuts, Steam URLs, etc.)
 2. Gets the current launch options for the game
 3. Parses and merges them with your global options
@@ -65,12 +67,14 @@ The plugin hooks into Steam's game launch process and:
 ## 📝 Changelog
 
 ### v1.1.0:
+
     - Changed game detection method so global launch options apply regardless of launch source
       (Steam UI, desktop shortcuts, Steam URLs, etc.)
-      
+
     - Switched from local config file to Millennium's in-steam config UI
-    
+
 ### v1.0.0:
+
     - Initial release
 
 ## 📄 License
