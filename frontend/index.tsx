@@ -1,5 +1,8 @@
-import { definePlugin, Field, TextField, IconsModule } from '@steambrew/client';
+import { definePlugin, pluginConfig, Field, TextField, IconsModule } from '@steambrew/client';
 import React, { useState, useEffect } from 'react';
+
+// Key used to save config
+const pluginConfigKey = 'global_launch_options';
 
 // JSX namespace declaration for JSX factory
 declare global {
@@ -14,14 +17,14 @@ declare global {
 let hooksInjected = false;
 
 // Plugin configuration with defaults
-interface PluginConfig {
+interface PluginSettings {
 	globalLaunchOptions: string;
 	excludedGameIds: string;
 }
 
-let pluginConfig: PluginConfig = {
+let pluginSettings: PluginSettings = {
 	globalLaunchOptions: '',
-	excludedGameIds: ''
+	excludedGameIds: '',
 };
 
 const plugin = {
@@ -42,7 +45,7 @@ const plugin = {
  * @returns Current plugin configuration object
  */
 function getCurrentConfig() {
-	return pluginConfig;
+	return pluginSettings;
 }
 
 /**
@@ -73,7 +76,6 @@ async function getCurrentLaunchOptions(appId: string): Promise<string> {
 				unregister.unregister();
 				reject(new Error(`Timeout waiting for app details for app ${appId}`));
 			}, 5000);
-
 		} catch (error) {
 			reject(error);
 		}
@@ -81,9 +83,9 @@ async function getCurrentLaunchOptions(appId: string): Promise<string> {
 }
 
 interface ParsedLaunchOptions {
-	preCommand: string[];   // Environment vars and wrappers (before %command%)
-	postCommand: string[];  // Game executable arguments (after %command%)
-	hasCommand: boolean;    // Whether %command% placeholder was present
+	preCommand: string[]; // Environment vars and wrappers (before %command%)
+	postCommand: string[]; // Game executable arguments (after %command%)
+	hasCommand: boolean; // Whether %command% placeholder was present
 }
 
 /**
@@ -92,7 +94,7 @@ interface ParsedLaunchOptions {
  * - Pre-command: Environment variables, wrappers (e.g., MANGOHUD=1, gamemoderun)
  * - %command%: Placeholder for game executable (should appear only once)
  * - Post-command: Game arguments (e.g., -novid, -windowed)
- * 
+ *
  * @param options - Raw launch options string
  * @returns Parsed launch options structure
  */
@@ -107,28 +109,45 @@ function parseLaunchOptions(options: string): ParsedLaunchOptions {
 		// No %command% found - treat as post-command arguments
 		return {
 			preCommand: [],
-			postCommand: parts[0].trim().split(/\s+/).filter(p => p.length > 0),
-			hasCommand: false
+			postCommand: parts[0]
+				.trim()
+				.split(/\s+/)
+				.filter((p) => p.length > 0),
+			hasCommand: false,
 		};
 	} else if (parts.length === 2) {
 		// Normal case: single %command% found
-		const preCommand = parts[0].trim().split(/\s+/).filter(p => p.length > 0);
-		const postCommand = parts[1].trim().split(/\s+/).filter(p => p.length > 0);
+		const preCommand = parts[0]
+			.trim()
+			.split(/\s+/)
+			.filter((p) => p.length > 0);
+		const postCommand = parts[1]
+			.trim()
+			.split(/\s+/)
+			.filter((p) => p.length > 0);
 
 		return {
 			preCommand,
 			postCommand,
-			hasCommand: true
+			hasCommand: true,
 		};
 	} else {
 		// Multiple %command% found - merge post-command parts
-		const preCommand = parts[0].trim().split(/\s+/).filter(p => p.length > 0);
-		const postCommand = parts.slice(1).join(' ').trim().split(/\s+/).filter(p => p.length > 0);
+		const preCommand = parts[0]
+			.trim()
+			.split(/\s+/)
+			.filter((p) => p.length > 0);
+		const postCommand = parts
+			.slice(1)
+			.join(' ')
+			.trim()
+			.split(/\s+/)
+			.filter((p) => p.length > 0);
 
 		return {
 			preCommand,
 			postCommand,
-			hasCommand: true
+			hasCommand: true,
 		};
 	}
 }
@@ -137,7 +156,7 @@ function parseLaunchOptions(options: string): ParsedLaunchOptions {
  * Intelligently merges original app launch options with global launch options
  * Ensures proper ordering and prevents duplicate %command% placeholders
  * Removes duplicate environment variables and arguments
- * 
+ *
  * @param originalOptions - Current launch options for the app
  * @param globalOptions - Global launch options to apply
  * @returns Merged launch options string
@@ -149,7 +168,7 @@ function mergeLaunchOptions(originalOptions: string, globalOptions: string): str
 	// Helper function to deduplicate array while preserving order (keeping first occurrence)
 	const deduplicateArray = (arr: string[]): string[] => {
 		const seen = new Set<string>();
-		return arr.filter(item => {
+		return arr.filter((item) => {
 			if (seen.has(item)) {
 				return false;
 			}
@@ -187,8 +206,6 @@ function mergeLaunchOptions(originalOptions: string, globalOptions: string): str
 	return result;
 }
 
-
-
 /**
  * Injects hooks into Steam's game launch process
  * Uses RegisterForGameActionUserRequest to detect launches from any source
@@ -201,20 +218,17 @@ function injectLaunchHooks() {
 	let currentLaunchingAppId: string | null = null;
 	let originalLaunchOptions: string | null = null;
 	// Track pending restore operations (appId -> {timeout, originalOptions})
-	const pendingRestores = new Map<string, { timeoutId: number, originalOptions: string }>();
+	const pendingRestores = new Map<string, { timeoutId: number; originalOptions: string }>();
 
 	// Register for game action end - fires when a game closes
 	if (window.SteamClient?.Apps?.RegisterForGameActionEnd) {
 		window.SteamClient.Apps.RegisterForGameActionEnd(() => {
 			// Check if we have any pending restores to clean up
-			
+
 			for (const [appId, restore] of pendingRestores.entries()) {
 				// Restore immediately on game launch end
 				try {
-					window.SteamClient.Apps.SetAppLaunchOptions(
-						parseInt(appId),
-						restore.originalOptions
-					);
+					window.SteamClient.Apps.SetAppLaunchOptions(parseInt(appId), restore.originalOptions);
 					clearTimeout(restore.timeoutId);
 					pendingRestores.delete(appId);
 					plugin.log(`Restored launch options for app ${appId} on game launch end`);
@@ -240,9 +254,7 @@ function injectLaunchHooks() {
 			const config = getCurrentConfig();
 
 			// Check if app is in exclusion list
-			const excludedAppIds = config.excludedGameIds
-				? config.excludedGameIds.split(',').map((id: string) => id.trim())
-				: [];
+			const excludedAppIds = config.excludedGameIds ? config.excludedGameIds.split(',').map((id: string) => id.trim()) : [];
 
 			if (excludedAppIds.includes(appId.toString())) {
 				currentLaunchingAppId = null;
@@ -277,10 +289,7 @@ function injectLaunchHooks() {
 						plugin.log(`Launching with: "${mergedOptions}"`);
 
 						// Step 3: Apply merged options for launch
-						window.SteamClient.Apps.SetAppLaunchOptions(
-							parseInt(currentLaunchingAppId),
-							mergedOptions
-						);
+						window.SteamClient.Apps.SetAppLaunchOptions(parseInt(currentLaunchingAppId), mergedOptions);
 
 						// Step 4: Schedule restoration with timeout as fallback
 						const appIdToRestore = currentLaunchingAppId;
@@ -294,10 +303,7 @@ function injectLaunchHooks() {
 						// Set up timeout fallback (in case GameActionEnd doesn't fire)
 						const timeoutId = window.setTimeout(() => {
 							try {
-								window.SteamClient.Apps.SetAppLaunchOptions(
-									parseInt(appIdToRestore),
-									optionsToRestore
-								);
+								window.SteamClient.Apps.SetAppLaunchOptions(parseInt(appIdToRestore), optionsToRestore);
 								pendingRestores.delete(appIdToRestore);
 								plugin.log(`Restored launch options for app ${appIdToRestore} (timeout fallback)`);
 							} catch (e) {
@@ -308,9 +314,8 @@ function injectLaunchHooks() {
 						// Track this restore operation
 						pendingRestores.set(appIdToRestore, {
 							timeoutId,
-							originalOptions: optionsToRestore
+							originalOptions: optionsToRestore,
 						});
-
 					} catch (e) {
 						plugin.error('Error processing launch options:', e);
 					}
@@ -334,31 +339,32 @@ function injectLaunchHooks() {
 /**
  * Settings component for the in-steam config UI
  */
-const SingleSetting = (props: { name: keyof PluginConfig; type: string; label: string; description: string; }) => {
+const SingleSetting = (props: { name: keyof PluginSettings; type: string; label: string; description: string }) => {
 	const [textValue, setTextValue] = useState('');
 
 	const saveConfig = () => {
-		localStorage.setItem("global_launch_options.config", JSON.stringify(pluginConfig));
-		plugin.log('Configuration saved:', pluginConfig);
+		pluginConfig.set(pluginConfigKey, 'globalLaunchOptions', pluginSettings.globalLaunchOptions);
+		pluginConfig.set(pluginConfigKey, 'excludedGameIds', pluginSettings.excludedGameIds);
+		plugin.log('Configuration saved:', pluginSettings);
 	};
 
 	useEffect(() => {
-		if (props.type === "text") {
-			setTextValue(pluginConfig[props.name]);
+		if (props.type === 'text') {
+			setTextValue(pluginSettings[props.name]);
 		}
 	}, []);
 
-	if (props.type === "text") {
+	if (props.type === 'text') {
 		return (
 			<Field label={props.label} description={props.description} bottomSeparator="standard" focusable>
-				<TextField 
-					value={textValue} 
-					onChange={(e: React.ChangeEvent<HTMLInputElement>) => { 
+				<TextField
+					value={textValue}
+					onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
 						const value = e.currentTarget.value;
 						setTextValue(value);
-						pluginConfig[props.name] = value; 
-						saveConfig(); 
-					}} 
+						pluginSettings[props.name] = value;
+						saveConfig();
+					}}
 				/>
 			</Field>
 		);
@@ -385,17 +391,17 @@ const SettingsContent = () => {
 				}
 			`}</style>
 			<div className="global-launch-options-settings">
-				<SingleSetting 
-					name="globalLaunchOptions" 
-					type="text" 
-					label="Global Launch Options" 
-					description="Launch options to apply to all games (e.g., MANGOHUD=1 %command%). Use %command% as placeholder for the game executable." 
+				<SingleSetting
+					name="globalLaunchOptions"
+					type="text"
+					label="Global Launch Options"
+					description="Launch options to apply to all games (e.g., MANGOHUD=1 %command%). Use %command% as placeholder for the game executable."
 				/>
-				<SingleSetting 
-					name="excludedGameIds" 
-					type="text" 
-					label="Excluded Game IDs" 
-					description="Comma-separated list of Steam App IDs to exclude from global launch options (e.g., 570,730,440)" 
+				<SingleSetting
+					name="excludedGameIds"
+					type="text"
+					label="Excluded Game IDs"
+					description="Comma-separated list of Steam App IDs to exclude from global launch options (e.g., 570,730,440)"
 				/>
 			</div>
 		</>
@@ -406,21 +412,31 @@ const SettingsContent = () => {
  * Millennium plugin entry point
  * Initializes the global launch options plugin
  */
-export default definePlugin(() => {
+export default definePlugin(async () => {
 	plugin.log('Global Launch Options plugin initializing...');
-	
-	// Load configuration from localStorage
-	const storedConfig = JSON.parse(localStorage.getItem("global_launch_options.config") || "{}");
-	pluginConfig = { ...pluginConfig, ...storedConfig };
-	plugin.log('Loaded config:', pluginConfig);
-	
+
+	// Load configuration from configuration API
+	const storedSettings = await pluginConfig.getAll<Record<string, unknown>>(pluginConfigKey);
+
+	// Config is empty, try loading old localStorage config
+	if (storedSettings.globalLaunchOptions === undefined || storedSettings.excludedGameIds === undefined) {
+		const storedSettings = JSON.parse(localStorage.getItem('global_launch_options.config') || '{}');
+		pluginSettings.globalLaunchOptions = storedSettings.globalLaunchOptions;
+		pluginSettings.excludedGameIds = storedSettings.excludedGameIds;
+	} else {
+		pluginSettings.globalLaunchOptions = storedSettings.globalLaunchOptions;
+		pluginSettings.excludedGameIds = storedSettings.excludedGameIds;
+	}
+
+	plugin.log('Loaded config:', pluginSettings);
+
 	// Inject hooks on plugin load
 	setTimeout(injectLaunchHooks, 500);
-	
+
 	plugin.log('Plugin initialization complete');
 
 	return {
-		title: "Global Launch Options",
+		title: 'Global Launch Options',
 		icon: <IconsModule.Settings />,
 		content: <SettingsContent />,
 	};
